@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ich und Du</title>
+<style>
+/* Farben gehören zur ROLLE (ich/du), nie zur Person. */
+:root { --ich:#b84a00; --ich-bg:#ffe3cc; --du:#1559a8; --du-bg:#d9e9fb;
+        --bg:#f6f4ee; --card:#fff; --text:#26302f; --line:#c9cdc6; --ok:#1f7a43; --ok-bg:#d8f3e0; --no:#a8201a; --no-bg:#fbe1df; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:22px/1.4 system-ui,sans-serif;
+       touch-action:manipulation; user-select:none; -webkit-user-select:none; }
+input { user-select:text; -webkit-user-select:text; }
+#app { max-width:900px; margin:0 auto; padding:14px 16px 40px; }
+button { font:inherit; color:inherit; background:var(--card); border:2px solid var(--line);
+         border-radius:16px; padding:12px 20px; min-height:60px; cursor:pointer; }
+button:focus-visible, input:focus-visible { outline:4px solid #6a7bd1; outline-offset:2px; }
+button:disabled { cursor:default; }
+header { display:flex; align-items:center; gap:12px; min-height:60px; }
+header .space { flex:1; text-align:center; font-weight:600; }
+h1 { font-size:1.7em; margin:.4em 0 .2em; }
+.rule { background:var(--card); border-radius:16px; padding:14px 18px; margin:14px 0; }
+.menu { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+.menu button { text-align:left; display:flex; gap:14px; align-items:center; }
+.menu b { font-size:1.4em; min-width:1.2em; text-align:center; }
+.p-ich, .p-du { font-weight:700; }
+.color .p-ich { color:var(--ich); } .color .p-du { color:var(--du); }
+
+.stage { align-items:end; display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:18px; }
+.person { display:flex; flex-direction:column; align-items:center; border:3px solid transparent;
+          background:none; border-radius:20px; padding:8px; }
+button.person { background:var(--card); border-color:var(--line); }
+.bubble { min-height:96px; width:100%; display:flex; align-items:flex-end; justify-content:center; }
+.bubble > div { position:relative; background:#fff; border:3px solid var(--text); border-radius:18px;
+                padding:10px 14px; margin-bottom:16px; text-align:center; }
+.bubble > div::after { content:""; position:absolute; left:50%; bottom:-12px; width:18px; height:18px;
+   margin-left:-9px; background:#fff; border:solid var(--text); border-width:0 3px 3px 0; transform:rotate(45deg); }
+.person svg { width:min(150px,34vw); height:auto; }
+.name { font-weight:600; }
+.badge { height:40px; margin:4px 0; }
+.badge span { display:inline-block; border-radius:12px; padding:3px 16px; font-weight:700; }
+.badge .i { background:var(--ich-bg); color:var(--ich); } .badge .d { background:var(--du-bg); color:var(--du); }
+.tag { min-height:44px; font-size:1.1em; }
+.ask { text-align:center; font-size:1.15em; font-weight:600; margin:14px 0 10px; }
+.opts { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; }
+.opts button { flex:1 1 260px; max-width:420px; }
+.opts button, .person { position:relative; }
+.opts .right, .person.right { border:5px solid var(--ok); background:var(--ok-bg); }
+.opts .off, .person.off { border:3px dashed var(--no); background:var(--no-bg); }
+.opts .off { text-decoration:line-through; text-decoration-color:var(--no); text-decoration-thickness:3px; }
+.right::before, .off::before { position:absolute; left:-8px; top:-14px; width:44px; height:44px; border-radius:50%;
+   color:#fff; font:700 28px/44px system-ui,sans-serif; text-align:center; }
+.right::before { content:"✓"; background:var(--ok); } .off::before { content:"✗"; background:var(--no); }
+.msg { display:inline-block; border-radius:16px; padding:10px 24px; }
+.msg b { font-size:1.35em; } .msg.y { background:var(--ok-bg); } .msg.y b { color:var(--ok); }
+.msg.n { background:var(--no-bg); } .msg.n b { color:var(--no); }
+.rep { text-align:center; min-height:60px; margin-top:8px; }
+.hint { text-align:center; min-height:66px; margin:14px 0; }
+.next { display:flex; justify-content:center; min-height:64px; }
+.next button { background:var(--text); color:#fff; border-color:var(--text); min-width:220px; }
+.center { text-align:center; } .big { font-size:2.6em; font-weight:700; }
+label { display:block; margin:12px 0; }
+input { font:inherit; padding:10px; border:2px solid var(--line); border-radius:12px; width:100%; max-width:340px; display:block; }
+@media (max-width:560px) { body { font-size:18px; } header button { padding:8px 12px; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="data.js"></script>
+<script>
+"use strict";
+const NAMES = ["Mia","Ben"];
+const RULE = "Wer spricht, sagt ICH. Wer zuhört, ist DU.";
+
+/* ---------- Hilfen ---------- */
+const app = document.getElementById("app");
+const store = {
+  get(k,d){ try { return JSON.parse(localStorage.getItem("ichdu."+k)) ?? d; } catch { return d; } },
+  set(k,v){ try { localStorage.setItem("ichdu."+k, JSON.stringify(v)); } catch {} }
+};
+const shuffle = a => { a=[...a]; for(let i=a.length-1;i>0;i--){ const j=Math.random()*(i+1)|0; [a[i],a[j]]=[a[j],a[i]]; } return a; };
+const rnd = (a,b) => a+Math.floor(Math.random()*(b-a+1));
+const esc = s => String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const mark = s => esc(s).replace(/ · /g,"\u00a0·\u00a0").replace(/Muscheln\. /g,"Muscheln.<br>").replace(/\b(ich|du)\b/gi, m=>`<span class="p-${m.toLowerCase()}">${m}</span>`);
+const $ = s => app.querySelector(s);
+const child = () => store.get("child","") || "Spieler 1";
+const partner = () => store.get("partner","") || "Spieler 2";
+// Vier gleich häufige Fälle (wer spricht × wer gemeint ist), damit kein "immer ICH" funktioniert.
+const combos = () => shuffle([0,1,2,3,0,1,2,3]).map(n=>({ sp:n&1, owner:n>>1 }));
+
+// Vorab erzeugte Aufnahmen aus audio/ (siehe tools/make_audio.py), Satz für Satz nacheinander.
+let sound = store.get("sound", true), playing = null, turn = 0, last = null;
+function hush() { turn++; playing?.pause(); playing = null; }
+const REP = `<div class="rep"><button id="rep">🔁 Wiederholen</button></div>`;
+function showRep() { const b=$("#rep"); if (b) b.style.visibility = last && sound ? "visible" : "hidden"; }
+function wireRep() { $("#rep").onclick = () => last && say(...last); showRep(); }
+function say(text, who) {
+  hush(); last = [text, who]; showRep();
+  if (!sound) return;
+  const parts = sentences(text), mine = turn;
+  const step = () => {
+    if (mine!==turn || !parts.length) return;
+    playing = new Audio(`audio/${who}/${slug(parts.shift())}.mp3`);
+    playing.onended = () => setTimeout(step, 350);
+    playing.play().catch(e => { if (mine===turn) console.warn("Ton fehlt:", text, e.message); });
+  };
+  step();
+}
+
+function face(i, talking) {
+  const hair = i===0
+    ? `<path d="M28 70C20 20 120 20 112 70L118 118H98V60H42V118H22Z" fill="#5b3a29"/>`
+    : `<path d="M34 62C30 18 110 18 106 62L96 48 82 54 70 44 56 54 44 48Z" fill="#c99a3b"/>`;
+  const head = `<circle cx="70" cy="74" r="38" fill="${i===0?"#e9b993":"#f3cfb0"}"/>`;
+  const mouth = talking ? `<ellipse cx="70" cy="92" rx="9" ry="8" fill="#7a2f2f"/>`
+                        : `<path d="M58 90Q70 99 82 90" fill="none" stroke="#7a2f2f" stroke-width="3" stroke-linecap="round"/>`;
+  const dx = i===0 ? 3 : -3; // die beiden schauen sich an
+  return `<svg viewBox="0 0 140 150" aria-hidden="true">
+    <path d="M22 150C22 104 118 104 118 150Z" fill="${i===0?"#8a7bb0":"#6f9a83"}"/>
+    ${i===0?hair+head+`<path d="M33 66C36 20 104 20 107 66 90 58 60 44 34 64Z" fill="#5b3a29"/>`:head+hair}
+    <circle cx="${56+dx}" cy="72" r="4.5" fill="#222"/><circle cx="${84+dx}" cy="72" r="4.5" fill="#222"/>${mouth}</svg>`;
+}
+
+/* o: sp = wer spricht, text = Sprechblase, tags = [html,html], badges, tap = Personen antippbar */
+function stage(o) {
+  return `<div class="stage">` + [0,1].map(i => {
+    const el = o.tap ? "button" : "div";
+    return `<${el} class="person" data-p="${i}">
+      <div class="bubble">${o.sp===i ? `<div>${o.text ? mark(o.text) : "…"}</div>` : ""}</div>
+      ${face(i, o.sp===i)}
+      <div class="name">${NAMES[i]}</div>
+      <div class="badge">${o.badges && o.sp!=null ? (o.sp===i ? `<span class="i">ICH</span>` : `<span class="d">DU</span>`) : ""}</div>
+      <div class="tag">${o.tags?.[i] ?? ""}</div></${el}>`;
+  }).join("") + `</div>`;
+}
+const tagsFor = (f, owner) => [0,1].map(i => i===owner ? `${f.icon} ${esc(f.tag)}` : "");
+
+function head(title) {
+  return `<header><button id="home">Zurück</button><div class="space">${title}</div>
+    <button id="snd" aria-label="Ton an oder aus">${sound?"🔊":"🔇"}</button></header>`;
+}
+function wireHead() {
+  $("#home").onclick = menu;
+  $("#snd").onclick = e => { sound=!sound; store.set("sound",sound); e.target.textContent=sound?"🔊":"🔇"; if(!sound) hush(); showRep(); };
+}
+
+/* ---------- Startseite ---------- */
+function menu() {
+  hush();
+  const items = [
+    ["Ausprobieren", explore], ["Wer ist gemeint?", () => run("Wer ist gemeint?", tasksWho)],
+    ["Was sagt Mia? Was sagt Ben?", () => run("Wer sagt was?", tasksSay)],
+    ["Frage und Antwort", () => run("Frage und Antwort", tasksAnswer)],
+    ["Zahlen", () => run("Zahlen", tasksNumbers)],
+    ["Mia und Ben fragen", () => run("Mia und Ben fragen", tasksChild)], ["Zu zweit", together],
+  ];
+  app.innerHTML = `<div class="color"><h1>${mark("Ich und Du")}</h1>
+    <div class="rule">Wer spricht, sagt <span class="p-ich">ICH</span>.<br>Wer zuhört, ist <span class="p-du">DU</span>.</div>
+    <p>⭐ ${store.get("stars",0).toLocaleString("de-DE")} Sterne</p>
+    <div class="menu">${items.map((m,i)=>`<button data-i="${i}"><b>${i+1}</b>${m[0]}</button>`).join("")}</div>
+    <p><button id="cfg">Für Eltern</button></p></div>`;
+  app.querySelectorAll("[data-i]").forEach(b => b.onclick = items[b.dataset.i][1]);
+  $("#cfg").onclick = settings;
+}
+function settings() {
+  app.innerHTML = head("Für Eltern") + `
+    <label>Name des Kindes<input id="c" maxlength="20" value="${esc(store.get("child",""))}"></label>
+    <label>Name der zweiten Person (z. B. Mama, Papa)<input id="p" maxlength="20" value="${esc(store.get("partner",""))}"></label>
+    <button id="save">Speichern</button>
+    <div class="rule"><p>Die Namen bleiben nur in diesem Browser.</p>
+    <p>Orange heißt „ich“, Blau heißt „du“. Die Farben gehören zur Rolle, nicht zur Person. Nach zwei richtigen Antworten in Folge verschwindet die Hilfe, nach einem Fehler kommt sie wieder.</p>
+    <p>Falsche Sätze werden nie vorgelesen.</p>
+    </div>`;
+  wireHead();
+  $("#save").onclick = () => { store.set("child",$("#c").value.trim()); store.set("partner",$("#p").value.trim()); menu(); };
+}
+
+/* ---------- 1. Ausprobieren: gleiche Lage, anderer Sprecher, anderer Satz ---------- */
+function explore() {
+  const facts = shuffle(FACTS); let n=0, owner=0, sp=null;
+  const draw = () => {
+    const f = facts[n%facts.length], text = sp==null ? "" : (sp===owner ? f.ich : f.du);
+    app.innerHTML = `<div class="color">${head("Ausprobieren")}${stage({sp,text,tags:tagsFor(f,owner),badges:true,tap:true})}${REP}
+      <div class="ask">${sp==null ? "Tippe auf Mia oder Ben." : `${NAMES[sp]} spricht.`}</div>
+      <div class="opts"><button id="swap">${f.icon} Tauschen</button><button id="new">Neues Bild</button></div></div>`;
+    if (sp==null) last=null;
+    wireHead(); wireRep();
+    app.querySelectorAll(".person").forEach(b => b.onclick = () => { sp=+b.dataset.p; draw(); say(sp===owner?f.ich:f.du, sp); });
+    $("#swap").onclick = () => { hush(); owner=1-owner; sp=null; draw(); };
+    $("#new").onclick = () => { hush(); n++; sp=null; draw(); };
+  };
+  draw();
+}
+
+/* ---------- Aufgaben. Jede Aufgabe: view, ask, opts oder tap, correct, hint, done ---------- */
+function tasksWho() {
+  const fs = shuffle(FACTS);
+  return combos().map(({sp,owner},k) => { const f=fs[k], text = sp===owner?f.ich:f.du;
+    return { view:{sp,text,tap:true}, ask:f.wer, correct:owner, speak:[text,sp],
+      hint:`${NAMES[sp]} spricht. ICH ist ${NAMES[sp]}. DU ist ${NAMES[1-sp]}.`, done:{sp,text,tags:tagsFor(f,owner)} }; });
+}
+function tasksSay() {
+  const fs = shuffle(FACTS);
+  return combos().map(({sp,owner},k) => { const f=fs[k], text = sp===owner?f.ich:f.du, tags=tagsFor(f,owner);
+    return { view:{sp,tags}, ask:`${NAMES[sp]} spricht. Was sagt ${NAMES[sp]}?`, opts:shuffle([f.ich,f.du]), correct:text,
+      hint:`${NAMES[sp]} spricht. ICH ist ${NAMES[sp]}. DU ist ${NAMES[1-sp]}.`, done:{sp,text,tags}, after:[text,sp] }; });
+}
+function tasksAnswer() {
+  const fs = shuffle(FACTS);
+  return combos().map(({sp,owner},k) => { const f=fs[k], q=1-sp, tags=tagsFor(f,owner), open=Math.random()<.5;
+    const question = open ? f.wer : (owner===sp ? f.fDu : f.fIch);
+    const lower = s => open ? s : jaSatz(s);
+    const text = lower(owner===sp?f.ich:f.du);
+    return { view:{sp:q,text:question,tags}, ask:`Was antwortet ${NAMES[sp]}?`, opts:shuffle([lower(f.ich),lower(f.du)]), correct:text,
+      speak:[question,q], roleSp:sp, hint:`Jetzt spricht ${NAMES[sp]}. ICH ist jetzt ${NAMES[sp]}. DU ist jetzt ${NAMES[q]}.`,
+      done:{sp,text,tags}, after:[text,sp] }; });
+}
+function tasksNumbers() {
+  const fmt = n => n.toLocaleString("de-DE");
+  return combos().map(({sp,owner},k) => {
+    let v;
+    do { v = [0,1].map(()=> k<4 ? (()=>{ const a=rnd(3,10), b=rnd(3,10); return {t:`${a} · ${b}`, n:a*b}; })()
+                                : (n=>({t:fmt(n), n}))(BIG[rnd(0,BIG.length-1)])); } while (v[0].n===v[1].n);
+    const more = k%2===1;
+    if (more && (v[owner].n < v[1-owner].n)) v.reverse();
+    const text = `Ich habe ${v[sp].t} Muscheln. Du hast ${v[1-sp].t} Muscheln.`;
+    const tags = v.map(x=>`🐚 ${x.t===fmt(x.n) ? x.t : x.t+" = "+x.n}`);
+    const base = { view:{sp,text,tap:more}, speak:[text,sp], done:{sp,text,tags},
+      hint:`${NAMES[sp]} spricht. ICH ist ${NAMES[sp]}. DU ist ${NAMES[1-sp]}.` };
+    return more ? {...base, ask:"Wer hat mehr Muscheln?", correct:owner}
+                : {...base, ask:`Wie viele Muscheln hat ${NAMES[owner]}?`, opts:shuffle(v.map(x=>fmt(x.n))), correct:fmt(v[owner].n)};
+  });
+}
+function tasksChild() {
+  return shuffle(ASK).map(([q,yes,no],k) => { const sp=k%2;
+    return { view:{sp,text:q}, speak:[q,sp], ask:`${NAMES[sp]} fragt ${child()}.`, yesno:[yes,no],
+      hint:`Jetzt spricht ${child()}. Wer spricht, sagt ICH.`, aloud:true, done:{sp,text:q} }; });
+}
+
+/* ---------- Ablauf einer Runde ---------- */
+function run(title, make) {
+  const tasks = make(); let k=0, streak=0, help=true, earned=0;
+  const show = () => {
+    const t = tasks[k]; let missed=false;
+    const top = head(`${title}<br>${k+1} von ${tasks.length}`);
+    // Bei Antworten zählt für die Hilfe, wer GLEICH spricht: Rollen erst nach dem Wechsel zeigen.
+    const badges = help && t.roleSp==null && !t.yesno;
+    const color = on => app.firstElementChild.classList.toggle("color", on);
+    app.innerHTML = `<div>${top}<div id="st">${stage({...t.view, badges})}</div>${REP}
+      <div class="ask">${esc(t.ask)}</div><div class="opts"></div><div class="hint" aria-live="polite"></div><div class="next"></div></div>`;
+    color(help); last=null; wireHead(); wireRep();
+    if (help && t.roleSp!=null) $(".hint").innerHTML = mark(t.hint);
+    if (t.speak) say(...t.speak);
+
+    const finish = () => {
+      const pts = missed ? 1 : 2; earned += pts;
+      store.set("stars", store.get("stars",0)+pts);
+      if (missed) { streak=0; help=true; } else if (++streak>=2) help=false;
+      if (t.done) $("#st").innerHTML = stage({...t.done, badges:!t.yesno});
+      color(true);
+      if (t.view.tap) $(`.person[data-p="${t.correct}"]`).classList.add("right");
+      $(".hint").innerHTML = `<div class="msg y"><b>✓ Richtig!</b> ${"⭐".repeat(pts)}</div>` + (t.aloud ? `<br>${esc(child())} spricht den Satz laut.` : "");
+      if (t.after) say(...t.after);
+      $(".next").innerHTML = `<button>Weiter</button>`;
+      $(".next button").onclick = () => ++k<tasks.length ? show() : end();
+    };
+    const wrong = el => {
+      missed=true; el.classList.add("off"); el.disabled=true; color(true);
+      $(".hint").innerHTML = `<div class="msg n"><b>✗ Das passt nicht.</b><br>${mark(t.hint)}</div>`;
+      if (t.roleSp==null && !t.yesno) {      // Rollenschilder einblenden
+        const spk=t.view.sp;
+        app.querySelectorAll(".badge").forEach((b,i)=> b.innerHTML = i===spk?`<span class="i">ICH</span>`:`<span class="d">DU</span>`);
+      }
+    };
+    const choices = (opts, correct) => {
+      $(".opts").innerHTML = opts.map((o,i)=>`<button data-o="${i}">${mark(o)}</button>`).join("");
+      app.querySelectorAll("[data-o]").forEach(b => b.onclick = () => {
+        if (opts[b.dataset.o]!==correct) return wrong(b);
+        app.querySelectorAll("[data-o]").forEach(x=>x.disabled=true);
+        b.classList.add("right"); finish();
+      });
+    };
+    if (t.yesno) {
+      $(".opts").innerHTML = `<button>Ja</button><button>Nein</button>`;
+      app.querySelectorAll(".opts button").forEach((b,i)=> b.onclick = () => {
+        $(".ask").textContent = `Was sagt ${child()}?`;
+        if (help) $(".hint").innerHTML = mark(t.hint);
+        choices(shuffle(t.yesno[i]), t.yesno[i][0]);
+      });
+    } else if (t.opts) choices(t.opts, t.correct);
+    else app.querySelectorAll(".person").forEach(b => b.onclick = () => +b.dataset.p===t.correct ? finish() : wrong(b));
+  };
+  const end = () => {
+    hush();
+    app.innerHTML = head(title) + `<div class="center"><p class="big">⭐ ${earned}</p>
+      <p>${store.get("stars",0)-earned} + ${earned} = ${store.get("stars",0)} Sterne</p>
+      <div class="opts"><button id="again">Noch einmal</button><button id="fin">Fertig</button></div></div>`;
+    wireHead(); $("#again").onclick = () => run(title, make); $("#fin").onclick = menu;
+  };
+  show();
+}
+
+/* ---------- 7. Zu zweit: echte Personen, echte Dinge ---------- */
+function together() {
+  const who = [child(), partner()], things = shuffle(THINGS), cs = combos(); let k=0, step=0;
+  const draw = () => {
+    const {sp:first, owner} = cs[k], thing = things[k];
+    let ask, line="", btn;
+    if (step===0) { ask = `${who[owner]} nimmt ${thing}.`; btn="Fertig"; }
+    else {
+      const sp = step<=2 ? first : 1-first, shown = step%2===0;
+      ask = `${who[sp]} spricht zu ${who[1-sp]}. Was sagt ${who[sp]}?`;
+      btn = shown ? "Weiter" : "Satz zeigen";
+      if (shown) line = sp===owner ? `Ich habe ${thing}.` : `Du hast ${thing}.`;
+    }
+    app.innerHTML = `<div class="color">${head(`Zu zweit<br>${k+1} von ${cs.length}`)}
+      <div class="rule center"><div class="ask">${esc(ask)}</div><p class="big" style="min-height:2.8em">${mark(line)}</p></div>
+      <div class="next"><button>${btn}</button></div>
+      ${k===0 && step===0 ? `<p>Zuerst hinlegen: ${things.map(t=>t.split(" ")[1]).join(", ")}.</p>` : ""}</div>`;
+    wireHead();
+    $(".next button").onclick = () => { if (++step>4) { step=0; k++; } k<cs.length ? draw() : menu(); };
+  };
+  draw();
+}
+menu();
+</script>
+</body>
+</html>

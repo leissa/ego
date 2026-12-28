@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aufnahmen prüfen</title>
+<style>
+body{font:18px/1.4 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px;background:#f6f4ee;color:#26302f}
+button{font:inherit;min-height:48px;padding:6px 14px;border:2px solid #c9cdc6;border-radius:12px;background:#fff;cursor:pointer}
+.row{display:grid;grid-template-columns:1fr auto;gap:8px;margin:6px 0}.row button:first-child{text-align:left}
+.bad{background:#fbe1df;border-color:#a8201a}.heard{border-color:#1f7a43}
+textarea{width:100%;height:110px;font:14px monospace}
+</style></head><body>
+<h1>Aufnahmen prüfen</h1>
+<p>Satz antippen zum Anhören. Klingt er seltsam, rechts markieren. Die Liste unten dann an Claude geben.</p>
+<p><label><input type="checkbox" id="num"> Zahlensätze auch zeigen</label></p>
+<div id="list"></div>
+<h2>Markiert: <span id="n">0</span></h2><textarea id="out" readonly></textarea>
+<p><button id="clear">Markierungen löschen</button></p>
+<script src="data.js"></script>
+<script>
+const KEY="ichdu.pruefen", list=document.getElementById("list"), num=document.getElementById("num");
+let bad=new Set(JSON.parse(localStorage.getItem(KEY)||"[]")), cur=null;
+function update(){ localStorage.setItem(KEY,JSON.stringify([...bad])); n.textContent=bad.size; out.value=[...bad].join(" "); }
+function draw(){
+  list.textContent="";
+  for(const [w,name] of [[0,"Mia"],[1,"Ben"]]){
+    const h=document.createElement("h2"); h.textContent=name; list.append(h);
+    for(const t of new Set(allLines())){
+      if(/\d/.test(t)&&!num.checked) continue;
+      const id=w+"/"+slug(t), r=document.createElement("div"), p=document.createElement("button"), b=document.createElement("button");
+      r.className="row"; p.textContent="▶ "+t; b.textContent="seltsam"; b.classList.toggle("bad",bad.has(id));
+      p.onclick=()=>{ cur?.pause(); cur=new Audio("audio/"+id+".mp3?"+Date.now()); cur.play(); p.classList.add("heard"); };
+      b.onclick=()=>{ bad.has(id)?bad.delete(id):bad.add(id); b.classList.toggle("bad",bad.has(id)); update(); };
+      r.append(p,b); list.append(r);
+    }
+  }
+}
+num.onchange=draw; document.getElementById("clear").onclick=()=>{bad.clear();draw();update();};
+draw(); update();
+</script></body></html>
