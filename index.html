@@ -146,8 +146,27 @@ function wireHead() {
   $("#snd").onclick = e => { sound=!sound; store.set("sound",sound); e.target.textContent=sound?"🔊":"🔇"; if(!sound) hush(); showRep(); };
 }
 
+/* ---------- Übungszeit ----------
+   Läuft ab der ersten Übung und nur, solange die Seite sichtbar ist. Ist sie um,
+   wird die aktuelle Aufgabe noch fertig gemacht, dann kommt "Ende". */
+const MINUTES = 20; // Vorgabe, einstellbar unter "Für Eltern"; 0 = ohne Ende
+const minutes = () => store.get("minutes", MINUTES);
+let running = false, used = 0, solved = 0, firstTry = 0; // used in Sekunden
+setInterval(() => { if (running && !document.hidden) used++; }, 1000);
+const timeUp = () => minutes()>0 && used >= minutes()*60;
+function restart() { running = false; used = solved = firstTry = 0; }
+function finale() {
+  hush();
+  app.innerHTML = `<div class="center"><h1>Ende</h1>
+    ${solved ? `<p class="big">✓ ${solved}</p><p><b>${solved===1 ? "Aufgabe" : "Aufgaben"} richtig gelöst</b>${firstTry ? `<br>davon ${firstTry} gleich beim ersten Versuch` : ""}</p>` : ""}
+    <p>⭐ ${store.get("stars",0).toLocaleString("de-DE")} Sterne</p>
+    <p><button id="cfg">Für Eltern</button></p></div>`;
+  $("#cfg").onclick = settings;
+}
+
 /* ---------- Startseite ---------- */
 function menu() {
+  if (timeUp()) return finale();
   hush();
   const items = [
     ["Ausprobieren", explore], ["Wer ist gemeint?", () => run("Wer ist gemeint?", tasksWho)],
@@ -161,19 +180,22 @@ function menu() {
     <p>⭐ ${store.get("stars",0).toLocaleString("de-DE")} Sterne</p>
     <div class="menu">${items.map((m,i)=>`<button data-i="${i}"><b>${i+1}</b>${m[0]}</button>`).join("")}</div>
     <p><button id="cfg">Für Eltern</button></p></div>`;
-  app.querySelectorAll("[data-i]").forEach(b => b.onclick = items[b.dataset.i][1]);
+  app.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { if (timeUp()) return finale(); running = true; items[b.dataset.i][1](); });
   $("#cfg").onclick = settings;
 }
 function settings() {
   app.innerHTML = head("Für Eltern") + `
     <label>Name des Kindes<input id="c" maxlength="20" value="${esc(store.get("child",""))}"></label>
     <label>Name der zweiten Person (z. B. Mama, Papa)<input id="p" maxlength="20" value="${esc(store.get("partner",""))}"></label>
+    <label>Übungszeit in Minuten (0 = ohne Ende)<input id="m" type="number" inputmode="numeric" min="0" max="999" value="${minutes()}"></label>
     <button id="save">Speichern</button>
+    ${running ? `<p>Bisher geübt: ${Math.floor(used/60)} Minuten <button id="restart">Zeit neu starten</button></p>` : ""}
     <p>⭐ <span id="cnt">${store.get("stars",0).toLocaleString("de-DE")}</span> Sterne
       <button id="wipe">Sterne löschen</button> <button id="keep" hidden>Abbrechen</button></p>
     <div class="rule"><p>Die Namen bleiben nur in diesem Browser.</p>
     <p>Orange heißt „ich“, Blau heißt „du“. Die Farben gehören zur Rolle, nicht zur Person. Nach zwei richtigen Antworten in Folge verschwindet die Hilfe, nach einem Fehler kommt sie wieder.</p>
     <p>Falsche Sätze werden nie vorgelesen.</p>
+    <p>Die Übungszeit beginnt mit der ersten Übung. Ist sie um, kann die aktuelle Aufgabe noch fertig gemacht werden, dann kommt „Ende“.</p>
     </div>`;
   wireHead();
   // Zweimal tippen statt Dialogfenster: erst fragen, dann löschen.
@@ -184,7 +206,12 @@ function settings() {
     if (keep.hidden) { wipe.textContent = "Wirklich löschen?"; wipe.classList.add("danger"); keep.hidden = false; return; }
     store.set("stars", 0); $("#cnt").textContent = "0"; calm();
   };
-  $("#save").onclick = () => { store.set("child",$("#c").value.trim()); store.set("partner",$("#p").value.trim()); menu(); };
+  const save = () => {
+    store.set("child",$("#c").value.trim()); store.set("partner",$("#p").value.trim());
+    const m = $("#m").valueAsNumber; if (m>=0) store.set("minutes", Math.min(Math.round(m), 999)); // leer: bleibt wie es war
+  };
+  $("#save").onclick = () => { save(); menu(); };
+  if (running) $("#restart").onclick = () => { save(); restart(); menu(); };
 }
 
 /* ---------- 1. Ausprobieren: gleiche Lage, anderer Sprecher, anderer Satz ---------- */
@@ -198,8 +225,8 @@ function explore() {
     if (sp==null) last=null;
     wireHead(); wireRep();
     app.querySelectorAll(".person").forEach(b => b.onclick = () => { sp=+b.dataset.p; draw(); say(sp===owner?f.ich:f.du, sp); });
-    $("#swap").onclick = () => { hush(); owner=1-owner; sp=null; draw(); };
-    $("#new").onclick = () => { hush(); n++; sp=null; draw(); };
+    $("#swap").onclick = () => { if (timeUp()) return finale(); hush(); owner=1-owner; sp=null; draw(); };
+    $("#new").onclick = () => { if (timeUp()) return finale(); hush(); n++; sp=null; draw(); };
   };
   draw();
 }
@@ -266,6 +293,7 @@ function run(title, make) {
 
     const finish = () => {
       const pts = missed ? 1 : 2; earned += pts;
+      solved++; if (!missed) firstTry++;
       store.set("stars", store.get("stars",0)+pts);
       if (missed) { streak=0; help=true; } else if (++streak>=2) help=false;
       if (t.done) $("#st").innerHTML = stage({...t.done, badges:!t.yesno});
@@ -274,7 +302,7 @@ function run(title, make) {
       $(".hint").innerHTML = `<div class="msg y"><b>✓ Richtig!</b> ${"⭐".repeat(pts)}</div>` + (t.aloud ? `<br>${esc(child())} spricht den Satz laut.` : "");
       if (t.after) say(...t.after);
       $(".next").innerHTML = `<button>Weiter</button>`;
-      $(".next button").onclick = () => ++k<tasks.length ? show() : end();
+      $(".next button").onclick = () => timeUp() ? finale() : ++k<tasks.length ? show() : end();
     };
     const wrong = el => {
       missed=true; el.classList.add("off"); el.disabled=true; color(true);
@@ -307,7 +335,7 @@ function run(title, make) {
     app.innerHTML = head(title) + `<div class="center"><p class="big">⭐ ${earned}</p>
       <p>${store.get("stars",0)-earned} + ${earned} = ${store.get("stars",0)} Sterne</p>
       <div class="opts"><button id="again">Noch einmal</button><button id="fin">Fertig</button></div></div>`;
-    wireHead(); $("#again").onclick = () => run(title, make); $("#fin").onclick = menu;
+    wireHead(); $("#again").onclick = () => timeUp() ? finale() : run(title, make); $("#fin").onclick = menu;
   };
   show();
 }
@@ -330,7 +358,7 @@ function together() {
       <div class="next"><button>${btn}</button></div>
       ${k===0 && step===0 ? `<p>Zuerst hinlegen: ${things.map(t=>t.split(" ")[1]).join(", ")}.</p>` : ""}</div>`;
     wireHead();
-    $(".next button").onclick = () => { if (++step>4) { step=0; k++; } k<cs.length ? draw() : menu(); };
+    $(".next button").onclick = () => { if (++step>4) { if (timeUp()) return finale(); step=0; k++; } k<cs.length ? draw() : menu(); };
   };
   draw();
 }
