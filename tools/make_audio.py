@@ -1,73 +1,121 @@
 # /// script
-# requires-python = ">=3.10,<3.14"
-# dependencies = ["piper-tts==1.9.2", "faster-whisper", "requests"]
+# requires-python = ">=3.10,<3.13"
+# dependencies = ["qwen-tts==0.1.1", "torch", "torchaudio", "faster-whisper", "requests", "num2words", "librosa", "soundfile"]
+# [[tool.uv.index]]
+# name = "pytorch-cpu"
+# url = "https://download.pytorch.org/whl/cpu"
+# explicit = true
+# [tool.uv.sources]
+# torch = { index = "pytorch-cpu" }
+# torchaudio = { index = "pytorch-cpu" }
 # ///
-"""Erzeugt die Aufnahmen für alle Sätze aus data.js (braucht node und ffmpeg).
+"""Erzeugt die Aufnahmen für alle Sätze aus data.js (braucht node, ffmpeg und espeak-ng).
 
-    uv run tools/make_audio.py                    nur fehlende
-    uv run tools/make_audio.py --force            alle neu
-    uv run tools/make_audio.py 0/bist-du-satt …   nur diese neu
+    uv run --python 3.12 tools/make_audio.py                    nur fehlende
+    uv run --python 3.12 tools/make_audio.py --force            alle neu
+    uv run --python 3.12 tools/make_audio.py 0/bist-du-satt …   nur diese neu
 
-Je Satz entstehen mehrere Versuche. Eine Spracherkennung schreibt sie auf, und
-der Versuch, dessen Lautfolge dem Satz am nächsten kommt, wird behalten.
+Die Stimmen (künstlich entworfen, keine echten Personen) stehen in tools/stimmen/.
+Jede Aufnahme wird geprüft: richtig verstanden? Frage am Ende gehoben? Tonlage passend?
+Was durchfällt, wird neu versucht; der beste Versuch bleibt.
+Neues landet erst in audio.neu/ und ersetzt audio/ am Schluss. Nach einem Abbruch
+mit denselben Argumenten starten, dann geht es dort weiter.
 Eigene Aufnahmen: einfach audio/<0=Mia|1=Ben>/<satz>.mp3 ersetzen.
 """
-import difflib, io, json, subprocess, sys, unicodedata, wave
+import difflib, json, re, shutil, subprocess, sys, time
 from pathlib import Path
 
-import numpy as np
+import librosa, numpy as np, soundfile as sf, torch
 from faster_whisper import WhisperModel
-from piper import PiperVoice, SynthesisConfig
-from piper.download_voices import download_voice
+from num2words import num2words
+from qwen_tts import Qwen3TTSModel
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS = ROOT / ".voices"
-VOICES = ["de_DE-eva_k-x_low", "de_DE-thorsten-high"]
-# (Tempo, Klangvariation, Rhythmusvariation); größeres Tempo = langsamer
-TAKES = [(1.15, .5, .5), (1.2, .35, .3), (1.05, .5, .5), (1.25, .6, .6), (1.1, .3, .2), (1.15, .667, .8), (1.0, .4, .4), (1.3, .4, .4)]
-PAD = "adelay=200:all=1,apad=pad_dur=0.15,asetpts=N/SR/TB"
+OUT, NEW = ROOT / "audio", ROOT / "audio.neu"
+REF_TEXT = ("Hallo! Schön, dass du da bist. Hast du gut geschlafen? Möchtest du heute mit mir spielen? "
+            "Ja, ich freue mich schon darauf. Wer fängt an?")
+VOICES = [("0-mia.wav", 200, 330), ("1-ben.wav", 95, 200)]   # Datei, erlaubte mittlere Tonhöhe in Hz
+ROUNDS, ROUNDS_NUMBERS, BATCH, GOOD = 6, 3, 10, .97
 
-def ffmpeg(data, *args):
-    return subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "-", *args], input=data, capture_output=True, check=True).stdout
+def ffmpeg(wav, sr, dest):
+    # Stille abschneiden, gleiche Lautheit, kurze Pause davor und danach
+    wav = librosa.effects.trim(wav, top_db=40)[0]
+    wav = wav * min(.09 / max(np.sqrt(np.mean(wav**2)), 1e-5), .85 / max(np.abs(wav).max(), 1e-5))
+    wav = np.concatenate([np.zeros(sr // 5), wav, np.zeros(sr // 5)]).astype(np.float32)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-",
+                    "-ar", "44100", "-b:a", "80k", str(dest)], input=wav.tobytes(), check=True)
+
+def sounds(text):
+    ipa = subprocess.run(["espeak-ng", "-v", "de", "-q", "--ipa", "--", text], capture_output=True, text=True, check=True).stdout
+    return [c for c in ipa if c.isalpha() or c == "ː"]
+
+def judge(text, wav, sr, lo, hi):
+    """Punkte 0..1 und Befund."""
+    heard = "".join(s.text for s in asr.transcribe(librosa.resample(wav, orig_sr=sr, target_sr=16000), language="de", beam_size=3)[0]).strip()
+    score = difflib.SequenceMatcher(None, sounds(text.replace("·", "mal")), sounds(heard) if heard else [], autojunk=False).ratio()
+    notes = [] if score >= GOOD else [f"verstanden: {heard}"]
+    trimmed = librosa.effects.trim(wav, top_db=40)[0]
+    f0, voiced, _ = librosa.pyin(trimmed, fmin=60, fmax=450, sr=sr)
+    f = f0[~np.isnan(f0)]
+    if len(f) < 12 or len(f) < .25 * len(f0):
+        return score - .3, notes + ["kaum Stimme (gehaucht?)"]
+    mid = float(np.median(f)); rise = float(12 * np.log2(np.median(f[-6:]) / mid))
+    if not lo <= mid <= hi:
+        score -= .15; notes.append(f"Tonlage {mid:.0f} Hz")
+    if text.endswith("?") and not text.startswith("Wer") and rise < 1:
+        score -= .15; notes.append(f"Frage steigt nicht ({rise:+.1f})")
+    if text.endswith(".") and rise > 2.5:
+        score -= .15; notes.append(f"Aussage klingt wie Frage ({rise:+.1f})")
+    return score, notes
 
 args = sys.argv[1:]
 force, only = "--force" in args, {a for a in args if not a.startswith("--")}
 js = "const d=require('./data.js');console.log(JSON.stringify(d.allLines().map(t=>[d.slug(t),t])))"
 lines = dict(json.loads(subprocess.check_output(["node", "-e", js], cwd=ROOT)))
-MODELS.mkdir(exist_ok=True)
-asr = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=12)
+wanted = {f"{w}/{s}": t for w in range(len(VOICES)) for s, t in lines.items()
+          if (f"{w}/{s}" in only if only else force or not (OUT / str(w) / f"{s}.mp3").exists())}
+if unknown := only - set(wanted):
+    sys.exit(f"Unbekannt: {unknown}")
+STATE = NEW / "stand.json"
+state = json.loads(STATE.read_text()) if STATE.exists() else {}   # id -> {score, notes, tries}
+print(len(wanted), "Aufnahmen,", sum(k in state for k in wanted), "davon schon versucht", flush=True)
 
-for who, name in enumerate(VOICES):
-    if not (MODELS / f"{name}.onnx").exists():
-        download_voice(name, MODELS)
-    voice = PiperVoice.load(MODELS / f"{name}.onnx")
-    # Die Warnung "Missing phoneme" (Cedille) bei eva_k ist harmlos: Das Modell kennt den ich-Laut
-    # als bloßes "c". Setzt man ihn zu "ç" zusammen, klingt "ich" wie "ihr".
-    out = ROOT / "audio" / str(who)
-    out.mkdir(parents=True, exist_ok=True)
+def open_ids(w):
+    # kurze Sätze zuerst, sie sind am wichtigsten
+    ids = [k for k in wanted if k[0] == str(w)
+           and state.get(k, {}).get("score", -1) < GOOD
+           and state.get(k, {}).get("tries", 0) < (ROUNDS_NUMBERS if re.search(r"\d", wanted[k]) else ROUNDS)]
+    return sorted(ids, key=lambda k: (state.get(k, {}).get("tries", 0), bool(re.search(r"\d", wanted[k])), len(wanted[k])))
 
-    def sounds(text):
-        return [p for s in voice.phonemize(text) for p in unicodedata.normalize("NFC", "".join(s)) if p.isalpha() or p == "ː"]
+if any(open_ids(w) for w in range(len(VOICES))):
+    torch.set_num_threads(12)
+    asr = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=12)
+    tts = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-Base", device_map="cpu", dtype=torch.bfloat16)  # halber Speicher, gleiche Qualität
+    t0 = time.time()
+    for w, (ref, lo, hi) in enumerate(VOICES):
+        (NEW / str(w)).mkdir(parents=True, exist_ok=True)
+        prompt = tts.create_voice_clone_prompt(ref_audio=str(ROOT / "tools/stimmen" / ref), ref_text=REF_TEXT)
+        while ids := open_ids(w)[:BATCH]:
+            say = [re.sub(r"\d+", lambda m: num2words(int(m[0]), lang="de"), wanted[k].replace("·", "mal")) for k in ids]
+            wavs, sr = tts.generate_voice_clone(text=say, language=["German"] * len(ids), voice_clone_prompt=prompt * len(ids), max_new_tokens=120)
+            for k, wav in zip(ids, wavs):
+                score, notes = judge(wanted[k], wav, sr, lo, hi)
+                old = state.get(k, {"score": -1, "notes": [], "tries": 0})
+                if score > old["score"]:
+                    ffmpeg(wav, sr, NEW / f"{k}.mp3")
+                    old = {**old, "score": round(float(score), 3), "notes": notes}
+                state[k] = {**old, "tries": old["tries"] + 1}
+            STATE.write_text(json.dumps(state, ensure_ascii=False, indent=0))
+            print(f"[{(time.time()-t0)/60:.0f} min] Stimme {w}: gut {sum(state.get(k,{}).get('score',-1)>=GOOD for k in wanted if k[0]==str(w))}, noch offen {len(open_ids(w))}", flush=True)
 
-    for slug, text in lines.items():
-        mp3 = out / f"{slug}.mp3"
-        if only and f"{who}/{slug}" not in only or not only and mp3.exists() and not force:
-            continue
-        text = text.replace("·", "mal")
-        target, best = sounds(text), None
-        number = any(c.isdigit() for c in text)
-        for tempo, noise, rhythm in TAKES:
-            buf = io.BytesIO()
-            with wave.open(buf, "wb") as w:
-                voice.synthesize_wav(text, w, syn_config=SynthesisConfig(length_scale=tempo, noise_scale=noise, noise_w_scale=rhythm))
-            pcm = np.frombuffer(ffmpeg(buf.getvalue(), "-af", PAD, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"), np.float32)
-            segs = list(asr.transcribe(pcm, language="de", beam_size=3)[0])
-            heard = "".join(s.text for s in segs).strip()
-            match = difflib.SequenceMatcher(None, target, sounds(heard) if heard else [], autojunk=False).ratio()
-            sure = min((s.avg_logprob for s in segs), default=-9)
-            if best is None or (round(match, 2), sure) > best[0]:
-                best = ((round(match, 2), sure), buf.getvalue(), heard)
-            if number and match >= .97:   # bei Zahlen reicht der erste gute Versuch
-                break
-        mp3.write_bytes(ffmpeg(best[1], "-af", f"aresample=44100,volume=-2dB,{PAD}", "-b:a", "80k", "-f", "mp3", "-"))
-        print(f"{'ok  ' if best[0][0] >= .97 else 'PRÜF'} {best[0][0]:.2f} {who}/{slug} | {best[2]}", flush=True)
+missing = [k for k in wanted if not (NEW / f"{k}.mp3").exists()]
+if missing:
+    sys.exit(f"Fehlen noch: {missing}")
+for k in wanted:
+    (OUT / k).parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(NEW / f"{k}.mp3", OUT / f"{k}.mp3")
+for k, v in sorted(state.items(), key=lambda x: x[1]["score"]):
+    if v["score"] < GOOD:
+        print(f"PRÜF {v['score']:.2f} {k} | {'; '.join(v['notes'])}")
+shutil.rmtree(NEW)
+print("fertig,", len(wanted), "ersetzt")

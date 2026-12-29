@@ -59,6 +59,7 @@ button.person { background:var(--card); border-color:var(--line); }
 .hint { text-align:center; min-height:66px; margin:14px 0; }
 .next { display:flex; justify-content:center; min-height:64px; }
 .next button { background:var(--text); color:#fff; border-color:var(--text); min-width:220px; }
+.danger { background:var(--no-bg); border-color:var(--no); color:var(--no); font-weight:600; }
 .center { text-align:center; } .big { font-size:2.6em; font-weight:700; }
 label { display:block; margin:12px 0; }
 input { font:inherit; padding:10px; border:2px solid var(--line); border-radius:12px; width:100%; max-width:340px; display:block; }
@@ -168,11 +169,21 @@ function settings() {
     <label>Name des Kindes<input id="c" maxlength="20" value="${esc(store.get("child",""))}"></label>
     <label>Name der zweiten Person (z. B. Mama, Papa)<input id="p" maxlength="20" value="${esc(store.get("partner",""))}"></label>
     <button id="save">Speichern</button>
+    <p>⭐ <span id="cnt">${store.get("stars",0).toLocaleString("de-DE")}</span> Sterne
+      <button id="wipe">Sterne löschen</button> <button id="keep" hidden>Abbrechen</button></p>
     <div class="rule"><p>Die Namen bleiben nur in diesem Browser.</p>
     <p>Orange heißt „ich“, Blau heißt „du“. Die Farben gehören zur Rolle, nicht zur Person. Nach zwei richtigen Antworten in Folge verschwindet die Hilfe, nach einem Fehler kommt sie wieder.</p>
     <p>Falsche Sätze werden nie vorgelesen.</p>
     </div>`;
   wireHead();
+  // Zweimal tippen statt Dialogfenster: erst fragen, dann löschen.
+  const wipe = $("#wipe"), keep = $("#keep");
+  const calm = () => { wipe.textContent = "Sterne löschen"; wipe.classList.remove("danger"); keep.hidden = true; };
+  keep.onclick = calm;
+  wipe.onclick = () => {
+    if (keep.hidden) { wipe.textContent = "Wirklich löschen?"; wipe.classList.add("danger"); keep.hidden = false; return; }
+    store.set("stars", 0); $("#cnt").textContent = "0"; calm();
+  };
   $("#save").onclick = () => { store.set("child",$("#c").value.trim()); store.set("partner",$("#p").value.trim()); menu(); };
 }
 

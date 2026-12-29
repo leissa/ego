@@ -16,7 +16,7 @@ textarea{width:100%;height:110px;font:14px monospace}
 <p><button id="clear">Markierungen löschen</button></p>
 <script src="data.js"></script>
 <script>
-const KEY="ichdu.pruefen", list=document.getElementById("list"), num=document.getElementById("num");
+const KEY="ichdu.pruefen2", list=document.getElementById("list"), num=document.getElementById("num");
 let bad=new Set(JSON.parse(localStorage.getItem(KEY)||"[]")), cur=null;
 function update(){ localStorage.setItem(KEY,JSON.stringify([...bad])); n.textContent=bad.size; out.value=[...bad].join(" "); }
 function draw(){
