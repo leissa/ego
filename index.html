@@ -63,11 +63,15 @@ button.person { background:var(--card); border-color:var(--line); }
 .center { text-align:center; } .big { font-size:2.6em; font-weight:700; }
 label { display:block; margin:12px 0; }
 input { font:inherit; padding:10px; border:2px solid var(--line); border-radius:12px; width:100%; max-width:340px; display:block; }
+#clock { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:1; pointer-events:none; width:max-content; max-width:calc(100vw - 32px);
+         background:var(--text); color:#fff; border-radius:16px; padding:12px 24px; text-align:center; font-weight:600; box-shadow:0 4px 16px #0004; }
+#clock[hidden] { display:none; }
 @media (max-width:560px) { body { font-size:18px; } header button { padding:8px 12px; } }
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="clock" role="status" hidden></div>
 <script src="data.js"></script>
 <script>
 "use strict";
@@ -152,11 +156,25 @@ function wireHead() {
 const MINUTES = 20; // Vorgabe, einstellbar unter "Für Eltern"; 0 = ohne Ende
 const minutes = () => store.get("minutes", MINUTES);
 let running = false, used = 0, solved = 0, firstTry = 0; // used in Sekunden
-setInterval(() => { if (running && !document.hidden) used++; }, 1000);
+setInterval(() => { if (running && !document.hidden) { used++; clock(); } }, 1000);
 const timeUp = () => minutes()>0 && used >= minutes()*60;
+// Hinweis oben im Bild: noch 5 Minuten, noch 1 Minute, die letzten 30 Sekunden, letzte Aufgabe.
+let phase = ""; // "task" = Aufgabe noch offen, "end" = Schlussbild, sonst ""
+function setPhase(p) { phase = p; clock(); }
+function clock() {
+  const total = minutes()*60, left = total-used; let html = "";
+  if (running && total>0 && phase!=="end") {
+    if (left<=0) html = "⏰ Die Zeit ist um." + (phase==="task" ? "<br>Das ist die letzte Aufgabe!" : "");
+    else if (left<=30) html = `⏰ Noch <span aria-hidden="true">${left}</span> ${left===1 ? "Sekunde" : "Sekunden"}`;
+    else for (const m of [5,1]) // je 6 Sekunden lang, aber nicht gleich beim Start
+      if (total>m*60 && left<=m*60 && left>m*60-6) html = `⏰ Noch ${m} ${m===1 ? "Minute" : "Minuten"}`;
+  }
+  const el = document.getElementById("clock");
+  el.hidden = !html; if (el.innerHTML!==html) el.innerHTML = html;
+}
 function restart() { running = false; used = solved = firstTry = 0; }
 function finale() {
-  hush();
+  hush(); setPhase("end");
   app.innerHTML = `<div class="center"><h1>Ende</h1>
     ${solved ? `<p class="big">✓ ${solved}</p><p><b>${solved===1 ? "Aufgabe" : "Aufgaben"} richtig gelöst</b>${firstTry ? `<br>davon ${firstTry} gleich beim ersten Versuch` : ""}</p>` : ""}
     <p>⭐ ${store.get("stars",0).toLocaleString("de-DE")} Sterne</p>
@@ -167,7 +185,7 @@ function finale() {
 /* ---------- Startseite ---------- */
 function menu() {
   if (timeUp()) return finale();
-  hush();
+  hush(); setPhase("");
   const items = [
     ["Ausprobieren", explore], ["Wer ist gemeint?", () => run("Wer ist gemeint?", tasksWho)],
     ["Was sagt Mia? Was sagt Ben?", () => run("Wer sagt was?", tasksSay)],
@@ -195,7 +213,7 @@ function settings() {
     <div class="rule"><p>Die Namen bleiben nur in diesem Browser.</p>
     <p>Orange heißt „ich“, Blau heißt „du“. Die Farben gehören zur Rolle, nicht zur Person. Nach zwei richtigen Antworten in Folge verschwindet die Hilfe, nach einem Fehler kommt sie wieder.</p>
     <p>Falsche Sätze werden nie vorgelesen.</p>
-    <p>Die Übungszeit beginnt mit der ersten Übung. Ist sie um, kann die aktuelle Aufgabe noch fertig gemacht werden, dann kommt „Ende“.</p>
+    <p>Die Übungszeit beginnt mit der ersten Übung. Ist sie um, kann die aktuelle Aufgabe noch fertig gemacht werden, dann kommt „Ende“. Fünf Minuten und eine Minute vorher erscheint ein Hinweis, die letzten 30 Sekunden werden heruntergezählt.</p>
     </div>`;
   wireHead();
   // Zweimal tippen statt Dialogfenster: erst fragen, dann löschen.
@@ -280,7 +298,7 @@ function tasksChild() {
 function run(title, make) {
   const tasks = make(); let k=0, streak=0, help=true, earned=0;
   const show = () => {
-    const t = tasks[k]; let missed=false;
+    const t = tasks[k]; let missed=false; setPhase("task");
     const top = head(`${title}<br>${k+1} von ${tasks.length}`);
     // Bei Antworten zählt für die Hilfe, wer GLEICH spricht: Rollen erst nach dem Wechsel zeigen.
     const badges = help && t.roleSp==null && !t.yesno;
@@ -294,6 +312,7 @@ function run(title, make) {
     const finish = () => {
       const pts = missed ? 1 : 2; earned += pts;
       solved++; if (!missed) firstTry++;
+      setPhase("");
       store.set("stars", store.get("stars",0)+pts);
       if (missed) { streak=0; help=true; } else if (++streak>=2) help=false;
       if (t.done) $("#st").innerHTML = stage({...t.done, badges:!t.yesno});
@@ -342,7 +361,7 @@ function run(title, make) {
 
 /* ---------- 7. Zu zweit: echte Personen, echte Dinge ---------- */
 function together() {
-  const who = [child(), partner()], things = shuffle(THINGS), cs = combos(); let k=0, step=0;
+  const who = [child(), partner()], things = shuffle(THINGS), cs = combos(); let k=0, step=0; setPhase("task");
   const draw = () => {
     const {sp:first, owner} = cs[k], thing = things[k];
     let ask, line="", btn;
